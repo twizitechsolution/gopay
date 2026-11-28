@@ -22,7 +22,31 @@ const adminController = require('./controllers/adminController');
 const adminCache = require('./cache');
 const { sendPushNotification } = require('./firebase');
 
+const http = require('http');
+const { Server: SocketIOServer } = require('socket.io');
 const app = express();
+const httpServer = http.createServer(app);
+const io = new SocketIOServer(httpServer, {
+  cors: { origin: '*', methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'] }
+});
+global.io = io;
+
+io.on('connection', (socket) => {
+  socket.on('join', (data = {}) => {
+    if (data.userId) socket.join('user_' + data.userId);
+    if (data.role === 'admin') socket.join('admin_room');
+  });
+});
+
+function emitServerP2PEvent(event, payload, userIds = []) {
+  try {
+    io.to('admin_room').emit(event, payload);
+    for (const uid of userIds) {
+      if (uid) io.to('user_' + uid).emit(event, payload);
+    }
+  } catch (_) {}
+}
+
 const PORT = process.env.PORT || 5000;
 
 // Enable CORS & OPTIONS Preflight - Allow all origins (web landing + admin panel + mobile app)
@@ -73,6 +97,7 @@ app.get(['/api', '/api/health'], (req, res) => {
   return res.json({
     status: 'ok',
     server: 'Gopay Backend API',
+    realtime: 'socket.io',
     uptime: process.uptime(),
     timestamp: new Date().toISOString()
   });
@@ -1546,12 +1571,23 @@ app.post('/api/orders/:orderId/p2p-receive', authMiddleware, async (req, res) =>
       return res.status(400).json({ error: 'User details not found' });
     }
 
-    if (Number(receiver.bcoin_balance || 0) < Number(order.amount)) {
-      return res.status(400).json({ error: 'Insufficient balance to confirm this debit.' });
+    // Verify Transaction PIN if provided by client
+    const submittedPin = (req.body && req.body.pin) || req.headers['x-transaction-pin'];
+    if (submittedPin !== undefined && submittedPin !== null && String(submittedPin).trim() !== '') {
+      if (receiver.pin && String(submittedPin).trim() !== String(receiver.pin).trim()) {
+        return res.status(403).json({ error: 'Incorrect Transaction PIN. Please try again.' });
+      }
     }
 
-    // Deduct from receiver wallet
-    receiver.bcoin_balance = Math.max(0, Number(receiver.bcoin_balance || 0) - Number(order.amount));
+    if (order.is_escrow_locked && Number(receiver.locked_bcoin_balance || 0) >= Number(order.amount)) {
+      receiver.locked_bcoin_balance = Math.max(0, Number(receiver.locked_bcoin_balance || 0) - Number(order.amount));
+    } else {
+      if (Number(receiver.bcoin_balance || 0) < Number(order.amount)) {
+        return res.status(400).json({ error: 'Insufficient balance to confirm this debit.' });
+      }
+      receiver.bcoin_balance = Math.max(0, Number(receiver.bcoin_balance || 0) - Number(order.amount));
+    }
+    receiver.trust_score = Math.min(100, Number(receiver.trust_score ?? 100) + 2);
 
     // Complete order and credit buyer
     order.status = 'Completed';
@@ -1704,6 +1740,8 @@ app.post('/api/orders/:orderId/p2p-receive', authMiddleware, async (req, res) =>
       console.error('Failed to distribute referral commission:', err);
     }
 
+    try { require('./cache').clear(); } catch (_) {}
+    emitServerP2PEvent('p2p:order_updated', { order_id: orderId, status: 'Completed', user_id: order.user_id, receiver_id: userId }, [order.user_id, userId]);
     return res.json({ success: true, message: 'Payment confirmed! Funds released and credited to buyer.' });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -1755,12 +1793,14 @@ app.post('/api/orders/:orderId/p2p-dispute', authMiddleware, async (req, res) =>
       return res.status(404).json({ error: 'Receiver user not found' });
     }
 
-    if (Number(receiver.bcoin_balance || 0) < Number(order.amount)) {
-      return res.status(400).json({ error: 'Insufficient balance in your wallet to raise a dispute.' });
+    if (order.is_escrow_locked && Number(receiver.locked_bcoin_balance || 0) >= Number(order.amount)) {
+      receiver.locked_bcoin_balance = Math.max(0, Number(receiver.locked_bcoin_balance || 0) - Number(order.amount));
+    } else {
+      if (Number(receiver.bcoin_balance || 0) < Number(order.amount)) {
+        return res.status(400).json({ error: 'Insufficient balance in your wallet to raise a dispute.' });
+      }
+      receiver.bcoin_balance = Math.max(0, Number(receiver.bcoin_balance || 0) - Number(order.amount));
     }
-
-    // Deduct the disputed amount immediately from their wallet
-    receiver.bcoin_balance = Math.max(0, Number(receiver.bcoin_balance || 0) - Number(order.amount));
     await persistToDb('users', receiver, 'upsert', 'id');
 
     // Set order to Disputed
@@ -1802,6 +1842,8 @@ app.post('/api/orders/:orderId/p2p-dispute', authMiddleware, async (req, res) =>
 
     saveDb();
 
+    try { require('./cache').clear(); } catch (_) {}
+    emitServerP2PEvent('p2p:order_updated', { order_id: orderId, status: 'Disputed', user_id: order.user_id, receiver_id: req.user.id }, [order.user_id, req.user.id]);
     return res.json({ success: true, message: 'Dispute submitted successfully and sent to admin review.' });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -2051,6 +2093,17 @@ setInterval(async () => {
         order.is_timer_expired = true;
         escalatedCount++;
         await persistToDb('orders', { order_id: order.order_id, status: 'Admin Review' }, 'update', 'order_id');
+
+        // Apply Trust Score penalty (-10) & 1-hour cooldown to unresponsive receiver
+        if (order.receiver_id && Number(order.receiver_id) > 1) {
+          const recUser = (dbData.users || []).find(u => Number(u.id) === Number(order.receiver_id));
+          if (recUser) {
+            recUser.trust_score = Math.max(0, Number(recUser.trust_score ?? 100) - 10);
+            recUser.p2p_cooldown_until = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+            await persistToDb('users', recUser, 'update', 'id');
+          }
+        }
+        emitServerP2PEvent('p2p:order_updated', { order_id: order.order_id, status: 'Admin Review', user_id: order.user_id, receiver_id: order.receiver_id }, [order.user_id, order.receiver_id]);
         console.log(`[TimerExpiry] Order ${order.order_id} 15m timer elapsed. Escalated to Admin Review.`);
       }
       // 2. Buyer abandoned Quote without paying within 15 min -> Expire Quote to unlock seller
@@ -2058,6 +2111,7 @@ setInterval(async () => {
         order.status = 'Expired';
         expiredQuoteCount++;
         await persistToDb('orders', { order_id: order.order_id, status: 'Expired' }, 'update', 'order_id');
+        emitServerP2PEvent('p2p:order_updated', { order_id: order.order_id, status: 'Expired', user_id: order.user_id, receiver_id: order.receiver_id }, [order.user_id, order.receiver_id]);
       }
     }
 
@@ -2329,8 +2383,8 @@ if (!process.env.VERCEL) {
       setInterval(runPlanRotation, autoPlanConfig.intervalMinutes * 60 * 1000);
       console.log(`[AutoPlan] Auto plan rotation started — every ${autoPlanConfig.intervalMinutes} min, keeping ${autoPlanConfig.minTotal}–${autoPlanConfig.maxTotal} plans.`);
 
-      app.listen(PORT, () => {
-        console.log(`Gopay Backend API running at http://localhost:${PORT}`);
+      httpServer.listen(PORT, () => {
+        console.log(`Gopay Backend API + Socket.IO running at http://localhost:${PORT}`);
       });
     } catch (err) {
       console.error('Failed to boot application:', err);

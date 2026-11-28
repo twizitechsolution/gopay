@@ -1489,11 +1489,16 @@ async function initDb() {
       try {
         const { queryMysql } = require('./mysql');
         const columnsToAdd = [
+          'ALTER TABLE `users` ADD COLUMN `locked_bcoin_balance` DECIMAL(15,2) DEFAULT 0.00',
+          'ALTER TABLE `users` ADD COLUMN `trust_score` INT DEFAULT 100',
+          'ALTER TABLE `users` ADD COLUMN `p2p_cooldown_until` DATETIME DEFAULT NULL',
           'ALTER TABLE `orders` ADD COLUMN `receiver_id` INT DEFAULT NULL',
           'ALTER TABLE `orders` ADD COLUMN `seller_id` INT DEFAULT NULL',
           'ALTER TABLE `orders` ADD COLUMN `receiver_details` TEXT DEFAULT NULL',
           'ALTER TABLE `orders` ADD COLUMN `timer_expiry` DATETIME DEFAULT NULL',
           'ALTER TABLE `orders` ADD COLUMN `screenshot_path` TEXT DEFAULT NULL',
+          'ALTER TABLE `orders` ADD COLUMN `screenshot_hash` VARCHAR(128) DEFAULT NULL',
+          'ALTER TABLE `orders` ADD COLUMN `is_escrow_locked` TINYINT(1) DEFAULT 0',
           'ALTER TABLE `user_tasks` ADD COLUMN `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'
         ];
         for (const sql of columnsToAdd) {

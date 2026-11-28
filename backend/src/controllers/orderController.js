@@ -17,6 +17,18 @@ function generateOrderId(prefix) {
 }
 
 const https = require('https');
+
+function emitP2PEvent(event, payload, userIds = []) {
+  try {
+    const io = global.io;
+    if (!io) return;
+    io.to('admin_room').emit(event, payload);
+    for (const uid of userIds) {
+      if (uid) io.to('user_' + uid).emit(event, payload);
+    }
+  } catch (_) {}
+}
+
 const crypto = require('crypto');
 
 // In-memory active quotes map
@@ -38,7 +50,7 @@ async function findEligibleP2PSeller(buyerUserId, amount) {
   if (isMysqlConnected()) {
     try {
       const sql = `
-        SELECT u.id, u.uid, u.username, u.mobile, u.bcoin_balance,
+        SELECT u.id, u.uid, u.username, u.mobile, u.bcoin_balance, COALESCE(u.trust_score, 100) as trust_score,
                b.id as bank_id, b.account_holder, b.bank_name, b.account_number, b.ifsc_code, b.upi_id
         FROM users u
         INNER JOIN bank_accounts b ON b.user_id = u.id 
@@ -47,6 +59,7 @@ async function findEligibleP2PSeller(buyerUserId, amount) {
           AND b.bank_name IS NOT NULL AND TRIM(b.bank_name) != ''
         WHERE u.id != ?
           AND (u.is_blocked = 0 OR u.is_blocked IS NULL)
+          AND (u.p2p_cooldown_until IS NULL OR u.p2p_cooldown_until <= NOW())
           AND CAST(COALESCE(u.bcoin_balance, 0) AS DECIMAL(15,2)) >= ?
           AND u.id NOT IN (
             SELECT DISTINCT seller_id FROM orders 
@@ -74,6 +87,7 @@ async function findEligibleP2PSeller(buyerUserId, amount) {
               uid: row.uid,
               username: row.username,
               mobile: row.mobile,
+              trust_score: Number(row.trust_score ?? 100),
               banks: []
             });
           }
@@ -87,8 +101,10 @@ async function findEligibleP2PSeller(buyerUserId, amount) {
           });
         }
 
-        const eligibleList = Array.from(sellerMap.values());
-        const selectedSeller = eligibleList[Math.floor(Math.random() * eligibleList.length)];
+        const eligibleList = Array.from(sellerMap.values()).sort((a, b) => (b.trust_score || 100) - (a.trust_score || 100));
+        const topScore = eligibleList[0].trust_score || 100;
+        const topTier = eligibleList.filter(s => (s.trust_score || 100) >= topScore - 10);
+        const selectedSeller = topTier[Math.floor(Math.random() * topTier.length)];
         const selectedBank = selectedSeller.banks[Math.floor(Math.random() * selectedSeller.banks.length)];
 
         const fallbackUpi = selectedSeller.mobile ? selectedSeller.mobile + '@upi' : 'merchant@upi';
@@ -123,6 +139,7 @@ async function findEligibleP2PSeller(buyerUserId, amount) {
   const allOrders = dbData.orders || [];
 
   const eligibleSellers = allUsers.filter(seller => {
+    if (seller.p2p_cooldown_until && new Date(seller.p2p_cooldown_until).getTime() > Date.now()) return false;
     const sellerBal = Number(seller.bcoin_balance || 0);
     if (sellerBal < amtNum) return false;
 
@@ -545,10 +562,28 @@ exports.createOrder = async (req, res) => {
 
   loadDb();
 
+  // Strict UTR Format & Anti-Fake Validation
+  if (cleanUtr) {
+    const isFakePattern = /^(0+|1+|123456.*|test.*|fake.*|demo.*|utr.*)$/i.test(cleanUtr);
+    if (cleanUtr.length < 6 || cleanUtr.length > 32 || !/^[a-zA-Z0-9]+$/.test(cleanUtr) || isFakePattern) {
+      return res.status(400).json({ error: 'Invalid UTR format. Please enter your genuine 12-digit / alphanumeric bank UTR reference.' });
+    }
+  }
+
   // Strict Duplicate UTR Validation across all orders
   const existingUtr = (dbData.orders || []).find(o => o.utr && String(o.utr).trim().toLowerCase() === cleanUtr.toLowerCase());
   if (existingUtr) {
     return res.status(400).json({ error: 'This UTR transaction reference has already been submitted. Fake or duplicate UTRs are rejected.' });
+  }
+
+  // Screenshot SHA-256 Duplicate Hash Check
+  let screenshotHash = null;
+  if (screenshot && typeof screenshot === 'string' && screenshot.startsWith('data:')) {
+    screenshotHash = crypto.createHash('sha256').update(screenshot).digest('hex');
+    const dupShot = (dbData.orders || []).find(o => o.screenshot_hash && o.screenshot_hash === screenshotHash && o.status !== 'Canceled' && o.status !== 'Expired');
+    if (dupShot) {
+      return res.status(400).json({ error: 'Duplicate payment screenshot detected. Please upload a fresh, genuine payment screenshot.' });
+    }
   }
 
   try {
@@ -665,6 +700,18 @@ exports.createOrder = async (req, res) => {
       order.receiver_details = receiverDetails;
       if (screenshotPath) order.screenshot_path = screenshotPath;
     }
+    if (screenshotHash) order.screenshot_hash = screenshotHash;
+
+    // Escrow Hold: lock receiver's T-Coin into locked_bcoin_balance so it cannot be double-spent
+    if (finalReceiverId && Number(finalReceiverId) > 1 && !order.is_escrow_locked) {
+      const recUser = (dbData.users || []).find(u => Number(u.id) === Number(finalReceiverId));
+      if (recUser && Number(recUser.bcoin_balance || 0) >= amtNum) {
+        recUser.bcoin_balance = Math.max(0, Number(recUser.bcoin_balance || 0) - amtNum);
+        recUser.locked_bcoin_balance = Number(recUser.locked_bcoin_balance || 0) + amtNum;
+        order.is_escrow_locked = 1;
+        await persistToDb('users', recUser, 'update', 'id');
+      }
+    }
 
     if (withdrawal_id) {
       const w = dbData.withdrawals.find(x => x.id == withdrawal_id);
@@ -697,6 +744,14 @@ exports.createOrder = async (req, res) => {
       } catch (_) {}
     }
     try { require('../cache').clear(); } catch (_) {}
+    emitP2PEvent('p2p:order_created', {
+      order_id: orderId,
+      user_id: userId,
+      receiver_id: finalReceiverId,
+      amount: amtNum,
+      status: 'Confirming',
+      utr: cleanUtr
+    }, [userId, finalReceiverId]);
 
     const createdOrder = await query.get('SELECT * FROM orders WHERE order_id = ?', [orderId]);
     return res.status(201).json({
@@ -807,7 +862,12 @@ const executeOrderApproval = async (order, txnId) => {
       } catch (_) {}
     }
     if (seller) {
-      seller.bcoin_balance = Math.max(0, Number(seller.bcoin_balance || 0) - Number(order.amount));
+      const isEscrowed = Boolean(order.is_escrow_locked || (dbOrder && dbOrder.is_escrow_locked));
+      if (isEscrowed && Number(seller.locked_bcoin_balance || 0) >= Number(order.amount)) {
+        seller.locked_bcoin_balance = Math.max(0, Number(seller.locked_bcoin_balance || 0) - Number(order.amount));
+      } else {
+        seller.bcoin_balance = Math.max(0, Number(seller.bcoin_balance || 0) - Number(order.amount));
+      }
 
       const bank = (dbData.bank_accounts || []).find(b => b.user_id == seller.id && b.status === 'Active')
         || (dbData.bank_accounts || []).find(b => b.user_id == seller.id)
@@ -1061,6 +1121,7 @@ exports.adminApproveOrder = async (req, res) => {
     await executeOrderApproval(order, order.utr || 'ADMIN_MANUAL');
 
     try { require('../cache').clear(); } catch (_) {}
+    emitP2PEvent('p2p:order_updated', { order_id: orderId, status: 'Completed', user_id: order.user_id, receiver_id: order.receiver_id }, [order.user_id, order.receiver_id]);
     return res.json({
       success: true,
       message: 'Order approved successfully! Balances, profits, and team commissions updated.',
@@ -1119,10 +1180,27 @@ exports.adminCancelOrder = async (req, res) => {
       }
     }
 
+    // Refund Escrow Hold back to receiver's available bcoin_balance
+    const cancelReceiverId = order.receiver_id || (dbOrder && dbOrder.receiver_id);
+    const wasEscrowed = Boolean(order.is_escrow_locked || (dbOrder && dbOrder.is_escrow_locked));
+    if (wasEscrowed && cancelReceiverId && Number(cancelReceiverId) > 1) {
+      loadDb();
+      const recUser = (dbData.users || []).find(u => Number(u.id) === Number(cancelReceiverId));
+      if (recUser) {
+        const refundAmt = Math.min(Number(order.amount || 0), Number(recUser.locked_bcoin_balance || 0));
+        recUser.locked_bcoin_balance = Math.max(0, Number(recUser.locked_bcoin_balance || 0) - refundAmt);
+        recUser.bcoin_balance = Number(recUser.bcoin_balance || 0) + refundAmt;
+        if (dbOrder) dbOrder.is_escrow_locked = 0;
+        saveDb();
+        await persistToDb('users', recUser, 'update', 'id');
+      }
+    }
+
     try { require('../cache').clear(); } catch (_) {}
+    emitP2PEvent('p2p:order_updated', { order_id: orderId, status: 'Canceled', user_id: order.user_id, receiver_id: cancelReceiverId }, [order.user_id, cancelReceiverId]);
     return res.json({
       success: true,
-      message: 'Order rejected successfully by Admin!',
+      message: 'Order rejected successfully by Admin! Escrow unlocked.',
       orderStatus: 'Canceled',
       cancelReason: 'Admin Manual Reject'
     });
