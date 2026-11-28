@@ -51,11 +51,17 @@ async function findEligibleP2PSeller(buyerUserId, amount) {
           AND u.id NOT IN (
             SELECT DISTINCT seller_id FROM orders 
             WHERE seller_id IS NOT NULL 
-              AND status IN ('Pending', 'Confirming', 'Admin Review', 'Disputed')
+              AND (
+                status IN ('Pending', 'Confirming', 'Admin Review', 'Disputed')
+                OR (status = 'Quote' AND (timer_expiry IS NULL OR timer_expiry > NOW()))
+              )
             UNION
             SELECT DISTINCT receiver_id FROM orders 
             WHERE receiver_id IS NOT NULL 
-              AND status IN ('Pending', 'Confirming', 'Admin Review', 'Disputed')
+              AND (
+                status IN ('Pending', 'Confirming', 'Admin Review', 'Disputed')
+                OR (status = 'Quote' AND (timer_expiry IS NULL OR timer_expiry > NOW()))
+              )
           )
       `;
       const rows = await queryMysql(sql, [buyerUserId, amtNum]);
@@ -123,9 +129,13 @@ async function findEligibleP2PSeller(buyerUserId, amount) {
     const sellerBanks = allBanks.filter(b => Number(b.user_id) === Number(seller.id));
     if (sellerBanks.length === 0) return false;
 
+    const nowMs = Date.now();
     const hasPendingOrder = allOrders.some(o => 
       (Number(o.seller_id) === Number(seller.id) || Number(o.receiver_id) === Number(seller.id)) &&
-      ['Pending', 'Confirming', 'Admin Review', 'Disputed'].includes(o.status)
+      (
+        ['Pending', 'Confirming', 'Admin Review', 'Disputed'].includes(o.status) ||
+        (o.status === 'Quote' && (!o.timer_expiry || new Date(o.timer_expiry).getTime() > nowMs))
+      )
     );
     if (hasPendingOrder) return false;
 
@@ -665,11 +675,28 @@ exports.createOrder = async (req, res) => {
     }
     activeQuotes.delete(orderId);
     saveDb();
-    persistToDb('orders', order, 'update', 'order_id');
+    await persistToDb('orders', order, 'upsert', 'order_id');
     if (withdrawal_id) {
       const w = dbData.withdrawals.find(x => x.id == withdrawal_id);
-      if (w) persistToDb('withdrawals', w, 'update', 'id');
+      if (w) await persistToDb('withdrawals', w, 'update', 'id');
     }
+
+    // Notify P2P receiver via FCM Push Notification
+    if (finalReceiverId) {
+      try {
+        const { sendPushNotification } = require('../firebase');
+        const recUser = (dbData.users || []).find(u => Number(u.id) === Number(finalReceiverId));
+        if (recUser) {
+          sendPushNotification(
+            recUser,
+            'New P2P Payment Request',
+            'Buyer paid Rs.' + amtNum + ' (UTR: ' + cleanUtr + '). Please approve or reject within 15 minutes.',
+            { type: 'p2p_request', order_id: orderId, amount: amtNum }
+          ).catch(() => {});
+        }
+      } catch (_) {}
+    }
+    try { require('../cache').clear(); } catch (_) {}
 
     const createdOrder = await query.get('SELECT * FROM orders WHERE order_id = ?', [orderId]);
     return res.status(201).json({
@@ -1080,7 +1107,9 @@ exports.adminCancelOrder = async (req, res) => {
       dbOrder.cancel_reason = 'Admin Manual Reject';
       dbOrder.is_auto_rejected = false;
       saveDb();
-      persistToDb('orders', dbOrder, 'update', 'order_id');
+      await persistToDb('orders', dbOrder, 'update', 'order_id');
+    } else {
+      await persistToDb('orders', { order_id: orderId, status: 'Canceled' }, 'update', 'order_id');
     }
 
     if (order.withdrawal_id) {

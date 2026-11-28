@@ -2032,28 +2032,39 @@ app.post('/api/admin/disputes/:disputeId/resolve', adminAuth, async (req, res) =
   }
 });
 
-// Helper checking cron for 15-minute expirations
-setInterval(() => {
+// Helper checking cron for 15-minute expirations (escalates Confirming -> Admin Review & expires abandoned Quotes)
+setInterval(async () => {
   try {
     loadDb();
-    let expiredCount = 0;
-    let autoApprovedCount = 0;
+    let escalatedCount = 0;
+    let expiredQuoteCount = 0;
     const now = new Date();
 
-    dbData.orders.forEach(order => {
-      // If timer expired for Confirming orders, transition to Admin Review for manual admin verification
-      if (order.timer_expiry && now > new Date(order.timer_expiry)) {
-        if (order.status === 'Confirming') {
-          order.status = 'Admin Review';
-          order.is_timer_expired = true;
-          console.log(`[TimerExpiry] Order ${order.order_id} timer elapsed. Status set to Admin Review.`);
-        }
-      }
-    });
+    for (const order of (dbData.orders || [])) {
+      if (!order.timer_expiry) continue;
+      const expiryDate = new Date(order.timer_expiry);
+      if (isNaN(expiryDate.getTime()) || now <= expiryDate) continue;
 
-    if (expiredCount > 0 || autoApprovedCount > 0) {
-      console.log(`[Auto-Expiry] Cancelled ${expiredCount} expired P2P orders, auto-approved ${autoApprovedCount} confirming orders.`);
+      // 1. Receiver did not approve/reject within 15 min -> Escalate to Admin Review (receiver stays locked!)
+      if (order.status === 'Confirming') {
+        order.status = 'Admin Review';
+        order.is_timer_expired = true;
+        escalatedCount++;
+        await persistToDb('orders', { order_id: order.order_id, status: 'Admin Review' }, 'update', 'order_id');
+        console.log(`[TimerExpiry] Order ${order.order_id} 15m timer elapsed. Escalated to Admin Review.`);
+      }
+      // 2. Buyer abandoned Quote without paying within 15 min -> Expire Quote to unlock seller
+      else if (order.status === 'Quote') {
+        order.status = 'Expired';
+        expiredQuoteCount++;
+        await persistToDb('orders', { order_id: order.order_id, status: 'Expired' }, 'update', 'order_id');
+      }
+    }
+
+    if (escalatedCount > 0 || expiredQuoteCount > 0) {
       saveDb();
+      try { require('./cache').clear(); } catch (_) {}
+      console.log(`[Auto-Expiry] Escalated ${escalatedCount} Confirming order(s) to Admin Review, expired ${expiredQuoteCount} abandoned Quote(s).`);
     }
   } catch (err) {
     console.error('Auto-expiry timer error:', err);

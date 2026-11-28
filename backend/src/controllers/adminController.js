@@ -122,7 +122,7 @@ exports.getDashboardStats = async (req, res) => {
 
     let totalUsers = (allUsers || []).length;
     let completedOrdersList = (allOrders || []).filter(o => o && o.status === 'Completed');
-    let pendingOrdersCount = (allOrders || []).filter(o => o && (o.status === 'Confirming' || o.status === 'Pending')).length;
+    let pendingOrdersCount = (allOrders || []).filter(o => o && ['Confirming', 'Pending', 'Admin Review', 'Disputed'].includes(o.status)).length;
     let completedOrdersCount = completedOrdersList.length;
     let canceledOrdersCount = (allOrders || []).filter(o => o && o.status === 'Canceled').length;
 
