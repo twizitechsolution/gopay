@@ -299,8 +299,17 @@ app.get('/api/products', async (req, res) => {
     const minLimit = Number(cfg.min_order_amount) > 0 ? Number(cfg.min_order_amount) : 500;
     const maxLimit = Number(cfg.max_order_amount) > 0 ? Number(cfg.max_order_amount) : 100000;
 
-    // Start with catalog products filtered within [minLimit, maxLimit]
-    let productsList = (dbData.products || []).filter(p => Number(p.amount) >= minLimit && Number(p.amount) <= maxLimit);
+    // Start with catalog products filtered within [minLimit, maxLimit] and normalize 10%+8
+    const roundMap = { 500: 512, 1000: 1028, 3000: 3045, 5000: 5064, 10000: 10180, 25000: 25340 };
+    let productsList = (dbData.products || [])
+      .filter(p => Number(p.amount) >= minLimit && Number(p.amount) <= maxLimit)
+      .map(p => {
+        const rawAmt = Number(p.amount);
+        const amt = roundMap[rawAmt] || (rawAmt % 100 === 0 ? rawAmt + ((Number(p.id || 1) * 17) % 79) + 11 : rawAmt);
+        const inc = Number((amt * 0.10 + 8).toFixed(2));
+        const qta = Number((amt + inc).toFixed(2));
+        return { ...p, amount: amt, income: inc, quota: qta, percent: '10%+8' };
+      });
     
     // 1. Add dynamic P2P products generated from active pending withdrawals (within minLimit and maxLimit)
     const pendingWithdrawals = (dbData.withdrawals || [])
@@ -351,10 +360,10 @@ app.get('/api/products', async (req, res) => {
 
     // 3. Add Small Starter Auto-Orders strictly bounded within [minLimit, maxLimit]
     // Prioritize starter amounts: 500, 700, 800, 900, 905, 915, 960, 850, 1000, 1050, 1500
-    const smallStarterPool = [500, 600, 700, 750, 800, 850, 900, 905, 915, 960, 980, 1000, 1050, 1200, 1500, 2000, 3000];
+    const smallStarterPool = [512, 548, 635, 742, 815, 868, 914, 963, 1024, 1145, 1538, 2045, 3072];
     const pickedPool = smallStarterPool.filter(a => a >= minLimit && a <= maxLimit);
     const shuffledPool = pickedPool.sort(() => Math.random() - 0.5).slice(0, 4);
-    const randomAmounts = shuffledPool.length >= 2 ? shuffledPool : [500, 1000, 1500];
+    const randomAmounts = shuffledPool.length >= 2 ? shuffledPool : [512, 1024, 1538];
 
     randomAmounts.forEach((randAmt, idx) => {
       const amount = Math.min(Math.max(randAmt, minLimit), maxLimit);
@@ -1479,7 +1488,7 @@ app.get('/api/user/p2p-requests', authMiddleware, async (req, res) => {
 
     if (isMysqlConnected()) {
       const data = await queryMysql(
-        'SELECT * FROM orders WHERE receiver_id = ? AND status = "Confirming" ORDER BY id DESC',
+        'SELECT * FROM orders WHERE receiver_id = ? AND status IN ("Confirming", "Admin Review") ORDER BY id DESC',
         [userId]
       );
 
@@ -1494,7 +1503,7 @@ app.get('/api/user/p2p-requests', authMiddleware, async (req, res) => {
     }
 
     if (orders.length === 0) {
-      orders = (dbData.orders || []).filter(o => o.receiver_id == userId && o.status === 'Confirming');
+      orders = (dbData.orders || []).filter(o => o.receiver_id == userId && (o.status === 'Confirming' || o.status === 'Admin Review'));
     }
 
     const list = await Promise.all(orders.map(async o => {
@@ -1504,17 +1513,26 @@ app.get('/api/user/p2p-requests', authMiddleware, async (req, res) => {
         if (myBuyer) buyer = myBuyer;
       }
       buyer = buyer || {};
+      const shotUrl = o.screenshot_path
+        ? (String(o.screenshot_path).startsWith('http') || String(o.screenshot_path).startsWith('data:')
+            ? o.screenshot_path
+            : '/api/view-image?file=' + encodeURIComponent(String(o.screenshot_path)) + '&utr=' + encodeURIComponent(o.utr || '') + '&order=' + encodeURIComponent(o.order_id || ''))
+        : null;
       return {
+        id: o.id || o.order_id,
         order_id: o.order_id,
         amount: o.amount,
         utr: o.utr,
         screenshot_path: o.screenshot_path,
+        screenshot: shotUrl,
         created_at: o.created_at,
         timer_expiry: o.timer_expiry,
         status: o.status,
         buyer_username: buyer.username || 'Buyer',
+        buyer_name: buyer.username || 'Buyer',
         buyer_uid: buyer.uid || '',
-        buyer_mobile: buyer.mobile || ''
+        buyer_mobile: buyer.mobile || '',
+        buyer_phone: buyer.mobile || ''
       };
     }));
 

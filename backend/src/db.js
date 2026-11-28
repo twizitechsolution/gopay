@@ -1540,6 +1540,23 @@ async function initDb() {
         idTrackers.bank_accounts = Math.max(idTrackers.bank_accounts || 0, ...myBankAccounts.map(b => b.id || 0));
       }
       if (myProducts && myProducts.length > 0) {
+        const roundMap = { 500: 512, 1000: 1028, 3000: 3045, 5000: 5064, 10000: 10180, 25000: 25340 };
+        for (const prod of myProducts) {
+          const amtNum = Number(prod.amount || 0);
+          if (Number(prod.quota || 0) <= 1 || String(prod.percent || '') !== '10%+8' || roundMap[amtNum]) {
+            const fixedAmt = roundMap[amtNum] || (amtNum % 100 === 0 ? amtNum + 18 : amtNum);
+            const fixedInc = Number((fixedAmt * 0.10 + 8).toFixed(2));
+            const fixedQuota = Number((fixedAmt + fixedInc).toFixed(2));
+            prod.amount = fixedAmt;
+            prod.income = fixedInc;
+            prod.quota = fixedQuota;
+            prod.percent = '10%+8';
+            try {
+              const { persistToMysql } = require('./mysql');
+              await persistToMysql('products', prod, 'update', 'id');
+            } catch (_) {}
+          }
+        }
         dbData.products = myProducts;
         idTrackers.products = Math.max(idTrackers.products || 0, ...myProducts.map(p => p.id || 0));
       }

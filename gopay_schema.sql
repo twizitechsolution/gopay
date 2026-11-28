@@ -233,14 +233,14 @@ INSERT INTO `price_ranges` (`id`, `label`, `min_val`, `max_val`) VALUES
 (5, '100000+', 100000.00, 1000000.00)
 ON DUPLICATE KEY UPDATE `label`=VALUES(`label`);
 
--- 4. Initial Product Plans
+-- 4. Initial Product Plans (10%+8 calculation, non-round amounts)
 INSERT INTO `products` (`id`, `name`, `amount`, `income`, `quota`, `color`, `type`, `percent`) VALUES
-(1, 'Gopay Starter', 500.00, 25.00, 1, '#4F46E5', 'Bank', 5.00),
-(2, 'Gopay Silver', 1000.00, 60.00, 1, '#06B6D4', 'Bank', 6.00),
-(3, 'Gopay Gold', 3000.00, 210.00, 1, '#F59E0B', 'Bank', 7.00),
-(4, 'Gopay Platinum', 5000.00, 400.00, 1, '#10B981', 'Bank', 8.00),
-(5, 'Gopay Diamond', 10000.00, 900.00, 1, '#8B5CF6', 'Bank', 9.00),
-(6, 'Gopay Crown', 25000.00, 2500.00, 1, '#EC4899', 'Bank', 10.00)
-ON DUPLICATE KEY UPDATE `name`=VALUES(`name`);
+(1, 'Gopay Starter', 512.00, 59.20, 571.20, 'blue', 'Bank', '10%+8'),
+(2, 'Gopay Silver', 1028.00, 110.80, 1138.80, 'emerald', 'Bank', '10%+8'),
+(3, 'Gopay Gold', 3045.00, 312.50, 3357.50, 'amber', 'Bank', '10%+8'),
+(4, 'Gopay Platinum', 5064.00, 514.40, 5578.40, 'indigo', 'Bank', '10%+8'),
+(5, 'Gopay Diamond', 10180.00, 1026.00, 11206.00, 'purple', 'Bank', '10%+8'),
+(6, 'Gopay Crown', 25340.00, 2542.00, 27882.00, 'red', 'Bank', '10%+8')
+ON DUPLICATE KEY UPDATE `name`=VALUES(`name`), `amount`=VALUES(`amount`), `income`=VALUES(`income`), `quota`=VALUES(`quota`), `percent`=VALUES(`percent`);
 
 SET FOREIGN_KEY_CHECKS = 1;
