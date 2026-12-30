@@ -105,17 +105,17 @@ async function verifyAndConsumeOtp(mobile, inputOtp) {
   return false;
 }
 
-// Dispatch SMS through HSP SMS Gateway with DLT approved Sender ID AFTTRD
+// Dispatch SMS through HSP SMS Gateway with DLT approved Sender ID XELERP
 async function sendSmsViaGateway(mobile, otp) {
   return new Promise((resolve) => {
     try {
       const https = require('https');
       const http = require('http');
-      const formattedMessage = `Your Aftertrade OTP is ${otp}. Valid 5 min. Do not share. -AfterTrade`;
+      const formattedMessage = `OTP ${otp} for login password change`;
       const queryParams = new URLSearchParams({
         username: 'Twizitech',
         apikey: 'e1f62636-1fc6-4c6c-8693-5995873a9180',
-        sendername: 'AFTTRD',
+        sendername: 'XELERP',
         smstype: 'TRANS',
         numbers: mobile,
         message: formattedMessage
