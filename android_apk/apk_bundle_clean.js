@@ -782,13 +782,18 @@ Please change the parent <Route path="${e}"> to <Route path="${e===`/`?`*`:`${e}
               (0,G.jsx)('p',{className:'text-xs font-medium mt-2 leading-relaxed',style:{color:'#cbd5e1'},children:'Access the complete GoPay Pay-In & Pay-Out ecosystem directly on the web or Android app with instant real-time settlements.'})
             ]}),
             (0,G.jsxs)('div',{className:'grid grid-cols-2 gap-2.5 pt-1',children:[
-              (0,G.jsxs)('button',{type:'button',onClick:()=>e('/login'),style:{background:'#ffffff',color:'#06112e'},className:'py-3 px-3 rounded-2xl font-black text-xs shadow-md active:scale-95 transition-all flex items-center justify-center gap-1.5',children:[
+              (0,G.jsxs)('button',{type:'button',onClick:()=>e('/login'),style:{background:'#ffffff',color:'#06112e'},className:'py-3 px-2.5 rounded-2xl font-black text-xs shadow-md active:scale-95 transition-all flex items-center justify-center gap-1.5',children:[
                 (0,G.jsx)('i',{className:'fas fa-sign-in-alt',style:{color:'#1d4ed8'}}),
-                (0,G.jsx)('span',{children:'Login to Web App'})
+                (0,G.jsx)('span',{children:'Login to App'})
               ]}),
-              (0,G.jsxs)('button',{type:'button',onClick:()=>e('/signup?vcode='+r),style:{background:'linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%)',color:'#06112e'},className:'py-3 px-3 rounded-2xl font-black text-xs shadow-md active:scale-95 transition-all flex items-center justify-center gap-1.5',children:[
-                (0,G.jsx)('i',{className:'fas fa-user-plus'}),
-                (0,G.jsx)('span',{children:'Create Account'})
+              (0,G.jsxs)('button',{type:'button',onClick:()=>{window.location.href='/Gopay.apk?v=30'},style:{background:'linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%)',color:'#06112e'},className:'py-3 px-2.5 rounded-2xl font-black text-[11px] shadow-md active:scale-95 transition-all flex items-center justify-center gap-1.5',children:[
+                (0,G.jsxs)('svg',{width:'15',height:'15',viewBox:'0 0 24 24',fill:'none',className:'shrink-0',children:[
+                  (0,G.jsx)('path',{d:'M3.609 1.814L13.792 12 3.61 22.186a1.75 1.75 0 0 1-.61-1.335V3.149c0-.517.224-.998.609-1.335z',fill:'#00D2FF'}),
+                  (0,G.jsx)('path',{d:'M17.207 8.586L13.792 12l3.415 3.414 3.854-2.184c.848-.481.848-1.979 0-2.46l-3.854-2.184z',fill:'#FFCE00'}),
+                  (0,G.jsx)('path',{d:'M13.792 12L3.61 22.186c.385.335.92.45 1.456.146l12.141-6.918L13.792 12z',fill:'#F14336'}),
+                  (0,G.jsx)('path',{d:'M13.792 12l3.415-3.414L5.066 1.668c-.536-.304-1.071-.189-1.457.146L13.792 12z',fill:'#00F076'})
+                ]}),
+                (0,G.jsx)('span',{children:'Application Download'})
               ]})
             ]})
           ]})
