@@ -103,12 +103,7 @@ app.get(['/api', '/api/health'], (req, res) => {
   });
 });
 
-// Automatic redirect for frontend web pages accidentally visited on backend domain
-app.get(['/memberInvite', '/signup'], (req, res) => {
-  const query = new URLSearchParams(req.query).toString();
-  const target = `https://gopay.online${req.path}${query ? '?' + query : ''}`;
-  return res.redirect(302, target);
-});
+// Note: /memberInvite and /signup are handled by the SPA frontend routes below
 
 // Route to view image proof bypassing Nginx static extensions intercepts
 app.get('/api/view-image', async (req, res) => {
