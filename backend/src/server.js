@@ -380,8 +380,14 @@ app.get('/api/products', async (req, res) => {
     // Strict safety filter: NO product can EVER exceed maxLimit or fall below minLimit
     productsList = productsList.filter(p => Number(p.amount) >= minLimit && Number(p.amount) <= maxLimit);
 
-    // Sort products by amount to display cleanly
-    productsList.sort((a, b) => a.amount - b.amount);
+    // Shuffle non-P2P products so every refresh/filter shows diverse random amounts across all ranges
+    const p2pProds = productsList.filter(p => p.is_p2p);
+    const otherProds = productsList.filter(p => !p.is_p2p);
+    for (let i = otherProds.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [otherProds[i], otherProds[j]] = [otherProds[j], otherProds[i]];
+    }
+    productsList = [...p2pProds, ...otherProds];
     
     return res.json({ success: true, products: productsList });
   } catch (err) {
@@ -2288,11 +2294,11 @@ let autoPlanConfig = {
 
 // Amount buckets (min, max, incomeRate) strictly between 500 and 100,000
 const PLAN_BUCKETS = [
-  { min: 500,   max: 1000,   rate: 0.10, base: 8 },
-  { min: 500,   max: 1000,   rate: 0.10, base: 8 },
-  { min: 1000,  max: 2500,   rate: 0.10, base: 8 },
-  { min: 2500,  max: 5000,   rate: 0.10, base: 8 },
-  { min: 5000,  max: 15000,  rate: 0.10, base: 8 },
+  { min: 515,   max: 985,    rate: 0.10, base: 8 },
+  { min: 1025,  max: 1985,   rate: 0.10, base: 8 },
+  { min: 2035,  max: 4965,   rate: 0.10, base: 8 },
+  { min: 5045,  max: 9945,   rate: 0.10, base: 8 },
+  { min: 10150, max: 24850,  rate: 0.10, base: 8 },
 ];
 
 function randBetween(min, max) {
