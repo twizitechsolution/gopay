@@ -60,6 +60,7 @@ Please change the parent <Route path="${e}"> to <Route path="${e===`/`?`*`:`${e}
           t.preventDefault();
           let i=xe.trim();
           if(!i||!/^\d{12}$/.test(i)){r('Please enter a valid 12-digit numeric UTR number');return}
+          if(!De){r('Please upload your payment screenshot proof');return}
           Ee(!0);
           try{
             let res=await W.post(n+'/orders/'+P.order_id+'/submit-p2p',{utr:i,screenshot:De||null,amount:P.amount,assetType:P.asset_type||'INR',expected_income:P.expected_income,quota:P.quota,receiver_id:P.receiver_id,withdrawal_id:P.withdrawal_id});
@@ -117,16 +118,7 @@ Please change the parent <Route path="${e}"> to <Route path="${e===`/`?`*`:`${e}
                   ]})
                 ]})
               ]}),
-              (0,G.jsxs)('div',{className:'grid grid-cols-2 gap-2 pt-0.5',children:[
-                (0,G.jsxs)('button',{type:'button',onClick:()=>Ne('gpay'),style:{background:'#ffffff',border:'1px solid #e2e8f0',borderRadius:'12px',padding:'8px 10px'},className:'flex items-center justify-center gap-2 text-xs font-bold text-slate-700 active:scale-95 transition-all',children:[
-                  (0,G.jsx)('img',{src:'/gpay_icon.png',alt:'GPay',className:'w-5 h-5 object-contain'}),
-                  'Google Pay'
-                ]}),
-                (0,G.jsxs)('button',{type:'button',onClick:()=>Ne('bhim'),style:{background:'#ffffff',border:'1px solid #e2e8f0',borderRadius:'12px',padding:'8px 10px'},className:'flex items-center justify-center gap-2 text-xs font-bold text-slate-700 active:scale-95 transition-all',children:[
-                  (0,G.jsx)('img',{src:'/bhim_icon.png',alt:'BHIM',className:'w-5 h-5 object-contain'}),
-                  'BHIM / Other'
-                ]})
-              ]})
+
             ]}),
 
             // Divider: Or scan to pay
@@ -148,7 +140,7 @@ Please change the parent <Route path="${e}"> to <Route path="${e===`/`?`*`:`${e}
 
               P.receiver_details?.upi_id&&(0,G.jsxs)('div',{style:{background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:'12px',padding:'8px 12px',marginTop:'10px',width:'100%',display:'flex',alignItems:'center',justifyContent:'space-between'},children:[
                 (0,G.jsxs)('div',{className:'text-left',children:[
-                  (0,G.jsx)('div',{style:{fontSize:'10px',fontWeight:'700',color:'#64748b'},children:'UPI ID ('+(P.receiver_details?.receiver_name||'Verified')+')'}),
+                  (0,G.jsx)('div',{style:{fontSize:'10px',fontWeight:'700',color:'#64748b'},children:'UPI ID'}),
                   (0,G.jsx)('div',{style:{fontSize:'12px',fontWeight:'800',color:'#0f172a',fontFamily:'monospace'},children:P.receiver_details.upi_id})
                 ]}),
                 (0,G.jsx)('button',{type:'button',onClick:()=>{navigator.clipboard.writeText(P.receiver_details.upi_id),r('UPI ID copied!')},style:{background:'#eff6ff',color:'#1d4ed8',padding:'5px 10px',borderRadius:'8px',fontSize:'11px',fontWeight:'800'},children:'Copy'})
@@ -187,7 +179,7 @@ Please change the parent <Route path="${e}"> to <Route path="${e===`/`?`*`:`${e}
                   (0,G.jsx)('button',{type:'button',onClick:()=>Oe(null),className:'text-xs font-bold text-rose-600 px-2 py-1',children:'Remove'})
                 ]}):(0,G.jsxs)('label',{htmlFor:'screenshot-upload',style:{border:'1.5px dashed #cbd5e1',borderRadius:'12px',padding:'8px 12px',background:'#f8fafc',display:'flex',alignItems:'center',justifyContent:'center',gap:'8px',cursor:'pointer'},children:[
                   (0,G.jsx)('i',{className:'fas fa-camera text-xs',style:{color:'#64748b'}}),
-                  (0,G.jsx)('span',{style:{fontSize:'11px',fontWeight:'700',color:'#475569'},children:'Attach Payment Screenshot (Optional)'})
+                  (0,G.jsx)('span',{style:{fontSize:'11px',fontWeight:'700',color:'#475569'},children:'Upload Payment Screenshot (Required)'})
                 ]}),
                 (0,G.jsx)('input',{type:'file',accept:'image/*',onChange:ev=>{let f=ev.target.files[0];if(f){if(f.size>2*1024*1024){r('Image size must be smaller than 2MB');return}let rd=new FileReader;rd.onloadend=()=>{Oe(rd.result)},rd.readAsDataURL(f)}},className:'hidden',id:'screenshot-upload'})
               ]})
@@ -197,7 +189,7 @@ Please change the parent <Route path="${e}"> to <Route path="${e===`/`?`*`:`${e}
           // Sticky Bottom Bar: Cancel + Submit (UTR required)
           (0,G.jsxs)('div',{style:{flexShrink:0,background:'#ffffff',borderTop:'1px solid #e2e8f0',padding:'12px 16px',display:'flex',alignItems:'center',gap:'10px'},children:[
             (0,G.jsx)('button',{type:'button',onClick:()=>re(!1),style:{background:'#f1f5f9',color:'#0f172a',padding:'13px 22px',borderRadius:'14px',fontWeight:'800',fontSize:'13px'},className:'active:scale-95 transition-all',children:'Cancel'}),
-            (0,G.jsx)('button',{type:'submit',disabled:Te||xe.length!==12,style:{flex:1,background:xe.length===12?'linear-gradient(90deg, #06112e 0%, #2563eb 100%)':'#cbd5e1',color:xe.length===12?'#ffffff':'#475569',padding:'13px 16px',borderRadius:'14px',fontWeight:'900',fontSize:'13px',boxShadow:xe.length===12?'0 6px 16px rgba(37,99,235,0.28)':'none'},className:'active:scale-95 transition-all flex items-center justify-center gap-2',children:Te?(0,G.jsx)('i',{className:'fas fa-spinner fa-spin'}):(xe.length===12?'Submit Payment':'Submit (UTR required)')})
+            (0,G.jsx)('button',{type:'submit',disabled:Te||xe.length!==12||!De,style:{flex:1,background:(xe.length===12&&De)?'linear-gradient(90deg, #06112e 0%, #2563eb 100%)':'#cbd5e1',color:(xe.length===12&&De)?'#ffffff':'#475569',padding:'13px 16px',borderRadius:'14px',fontWeight:'900',fontSize:'13px',boxShadow:(xe.length===12&&De)?'0 6px 16px rgba(37,99,235,0.28)':'none'},className:'active:scale-95 transition-all flex items-center justify-center gap-2',children:Te?(0,G.jsx)('i',{className:'fas fa-spinner fa-spin'}):((xe.length===12&&De)?'Submit Payment':'Submit (UTR & Screenshot required)')})
           ]})
         ]})
       )
